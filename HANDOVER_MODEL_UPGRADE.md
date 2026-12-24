@@ -1,5 +1,12 @@
 # Handover: prompt caching, safer errors, and new Claude models in the Narrative Lab
 
+> **Corrections after live testing (2026-12-23).** Two things in this file
+> turned out wrong and were fixed in the code afterwards:
+> 1. The SDK pin is `anthropic>=0.125,<1`, not `>=1.17,<2`. SDK 1.x fails with
+>    a RecursionError on every request under the server's gevent setup.
+> 2. `SCENE_MODEL` defaults to `claude-sonnet-4-6`, because
+>    `claude-sonnet-4-5-20250929` was retired and returns 404.
+
 Written 2026-12-23 for the engineer (human or AI) who will make the change.
 Read the whole file before editing anything. Everything you need is here; you
 do not need to research the Claude API. Where this file gives exact code, use

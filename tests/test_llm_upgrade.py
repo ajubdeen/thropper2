@@ -219,8 +219,10 @@ class ConfigDefaults(unittest.TestCase):
     def test_premium_model_is_unchanged(self):
         self.default("PREMIUM_MODEL", "claude-opus-4-6")
 
-    def test_scene_model_is_unchanged(self):
-        self.default("SCENE_MODEL", "claude-sonnet-4-5-20250929")
+    def test_scene_model_is_a_live_model(self):
+        # claude-sonnet-4-5 was retired on 2026-11-30 (404), so the portrait
+        # scene now uses the same model as narration.
+        self.default("SCENE_MODEL", "claude-sonnet-4-6")
 
     def test_effort_defaults(self):
         self.default("NARRATIVE_EFFORT", "low")
@@ -403,12 +405,16 @@ class SourceChecks(unittest.TestCase):
         for model in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"):
             self.assertIn(model, ids)
 
-    def test_sdk_requirement_is_no_longer_the_old_floor(self):
+    def test_sdk_requirement_is_pinned_below_1(self):
+        # SDK 1.x (httpx2 + truststore) raises RecursionError on every request
+        # under the server's gevent monkey patching. Found by live testing on
+        # 2026-12-23. Do not raise this pin without re-testing a real turn
+        # through the running server.
         for filename in ("requirements.txt", "pyproject.toml"):
             with self.subTest(file=filename):
                 source = read(os.path.join(REPO, filename))
                 self.assertNotIn("anthropic>=0.40.0", source)
-                self.assertIn("anthropic>=1", source)
+                self.assertIn("anthropic>=0.125,<1", source)
 
 
 if __name__ == "__main__":

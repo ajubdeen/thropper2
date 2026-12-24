@@ -13,7 +13,9 @@ gevent-websocket>=0.10.1
 psycopg2-binary>=2.9.9
 
 # AI narrative generation
-anthropic>=1.17,<2
+# Keep below 1.0: SDK 1.x uses httpx2 + truststore, which fails with a
+# RecursionError under the server's gevent monkey patching (all API calls fail).
+anthropic>=0.125,<1
 
 # Image generation (portrait at game end)
 openai>=1.0.0

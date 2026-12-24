@@ -53,7 +53,7 @@ def build_request(model, messages, system=None, max_tokens=4000, effort=None, te
         request["output_config"] = {"effort": effort}
     if temperature is not None:
         if model.startswith(LEGACY_MODEL_PREFIXES):
-            # SDK 1.x has no temperature argument; extra_body is merged into the request.
+            # extra_body is merged into the request as-is, on every SDK version.
             request["extra_body"] = {"temperature": temperature}
         else:
             logger.info("temperature=%s ignored: %s does not accept it", temperature, model)

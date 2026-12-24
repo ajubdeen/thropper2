@@ -10,7 +10,7 @@ dependencies = [
     "gevent>=24.0.0",
     "gevent-websocket>=0.10.1",
     "psycopg2-binary>=2.9.9",
-    "anthropic>=1.17,<2",
+    "anthropic>=0.125,<1",
     "requests>=2.32.0",
     "gunicorn>=23.0.0",
 ]

@@ -18,7 +18,8 @@ NARRATIVE_MODEL = os.environ.get("NARRATIVE_MODEL", "claude-sonnet-4-6")
 PREMIUM_MODEL = os.environ.get("PREMIUM_MODEL", "claude-opus-4-6")
 
 # Turns the finished game into a JSON scene for the portrait (one call per game).
-SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-4-5-20250929")
+# (claude-sonnet-4-5 was retired on 2026-11-30 and now returns 404.)
+SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-4-6")
 
 # Effort controls how much the newer models (5.x) think before answering.
 # It is not sent to the older 4.x models. Valid: low, medium, high, xhigh, max.
