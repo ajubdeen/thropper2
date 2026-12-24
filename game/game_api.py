@@ -33,7 +33,11 @@ except ImportError:
     ANTHROPIC_AVAILABLE = False
 
 # Local imports
-from config import EUROPEAN_ERA_IDS, get_debug_era_id, NARRATIVE_MODEL, PREMIUM_MODEL
+from config import (
+    EUROPEAN_ERA_IDS, get_debug_era_id, NARRATIVE_MODEL, PREMIUM_MODEL,
+    NARRATIVE_EFFORT, PREMIUM_EFFORT, NARRATIVE_MAX_TOKENS, PREMIUM_MAX_TOKENS,
+)
+import llm
 from game_state import GameState, GameMode, GamePhase, RegionPreference
 from time_machine import select_random_era, IndicatorState
 from fulfillment import parse_anchor_adjustments, strip_anchor_tags
@@ -124,6 +128,13 @@ def emit(msg_type: str, data: Dict[str, Any] = None) -> Dict[str, Any]:
 # NARRATIVE ENGINE (JSON-based)
 # =============================================================================
 
+def _limits_for(model: str):
+    """(max_tokens, effort) for a model: premium settings for the premium model."""
+    if model == PREMIUM_MODEL:
+        return PREMIUM_MAX_TOKENS, PREMIUM_EFFORT
+    return NARRATIVE_MAX_TOKENS, NARRATIVE_EFFORT
+
+
 class NarrativeEngine:
     """Handles AI-generated narrative with JSON output"""
     
@@ -202,16 +213,13 @@ class NarrativeEngine:
         hidden_tag_patterns = ['<anchors>', '<character_name>', '<key_npc>', '<wisdom>']
 
         try:
-            stream_kwargs = dict(
-                model=model,
-                max_tokens=1500,
-                system=self.system_prompt,
-                messages=self.messages,
+            max_tokens, effort = _limits_for(model)
+            request = llm.build_request(
+                model, self.messages, system=self.system_prompt,
+                max_tokens=max_tokens, effort=effort, temperature=temperature,
             )
-            if temperature is not None:
-                stream_kwargs["temperature"] = temperature
 
-            with self.client.messages.stream(**stream_kwargs) as api_stream:
+            with llm.messages_api(self.client, request).stream(**request) as api_stream:
                 for text in api_stream.text_stream:
                     response += text
                     buffer += text
@@ -248,6 +256,12 @@ class NarrativeEngine:
                         if not is_hidden:
                             yield emit(MessageType.NARRATIVE_CHUNK, {"text": buffer})
                             buffer = ""
+
+                final = api_stream.get_final_message()
+                if final.stop_reason == "refusal":
+                    raise llm.NarrationRefused("the model declined this request")
+                if final.stop_reason == "max_tokens":
+                    logger.warning("Narration was cut off by max_tokens (model=%s)", model)
             
             # Emit remaining buffer after cleaning all hidden tags
             if buffer and not in_hidden_tag:
@@ -260,7 +274,9 @@ class NarrativeEngine:
                     yield emit(MessageType.NARRATIVE_CHUNK, {"text": clean_buffer})
                     
         except Exception as e:
-            yield emit(MessageType.ERROR, {"message": str(e)})
+            info = llm.describe_error(e)
+            logger.error("Narration failed kind=%s model=%s detail=%s", info["kind"], model, e)
+            yield emit(MessageType.ERROR, {"message": info["message"], "kind": info["kind"]})
             response = self._demo_response("")
         
         return response
@@ -268,14 +284,14 @@ class NarrativeEngine:
     def _api_call(self, model: str = PREMIUM_MODEL) -> str:
         """Make non-streaming API call"""
         try:
-            response = self.client.messages.create(
-                model=model,
-                max_tokens=1500,
-                system=self.system_prompt,
-                messages=self.messages
+            max_tokens, effort = _limits_for(model)
+            return llm.create_text(
+                self.client, model, self.messages, system=self.system_prompt,
+                max_tokens=max_tokens, effort=effort,
             )
-            return response.content[0].text
         except Exception as e:
+            info = llm.describe_error(e)
+            logger.error("Narration failed kind=%s model=%s detail=%s", info["kind"], model, e)
             return self._demo_response("")
     
     def _demo_response(self, prompt: str) -> str:

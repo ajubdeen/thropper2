@@ -1077,6 +1077,8 @@ def generate_aoa_narrative():
     try:
         from db import get_db, storage
         import anthropic, json as _json
+        import llm
+        from config import NARRATIVE_MODEL, NARRATIVE_EFFORT, NARRATIVE_MAX_TOKENS
 
         aoa = storage.get_aoa_entry(entry_id)
         if not aoa:
@@ -1109,12 +1111,10 @@ Write a rich, evocative 3-paragraph ending narrative in second person ("you") de
 
 Keep it under 500 words. Write only the narrative, no titles or headers."""
 
-        ending_response = client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=1000,
-            messages=[{"role": "user", "content": ending_prompt}]
-        )
-        player_narrative = ending_response.content[0].text.strip()
+        player_narrative = llm.create_text(
+            client, NARRATIVE_MODEL, [{"role": "user", "content": ending_prompt}],
+            max_tokens=NARRATIVE_MAX_TOKENS, effort=NARRATIVE_EFFORT,
+        ).strip()
 
         # Generate historian narrative (third-person chronicle with a title heading)
         historian_prompt = f"""Write a short historian's chronicle entry about {aoa.get('character_name', 'the traveler')}, a time-traveler who chose to stay in {aoa.get('final_era', 'an unknown era')} ({aoa.get('final_era_year', '')}).
@@ -1128,12 +1128,10 @@ Format:
 - Tone: dignified, literary, slightly archaic
 - Under 200 words total"""
 
-        historian_response = client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=400,
-            messages=[{"role": "user", "content": historian_prompt}]
-        )
-        historian_narrative = historian_response.content[0].text.strip()
+        historian_narrative = llm.create_text(
+            client, NARRATIVE_MODEL, [{"role": "user", "content": historian_prompt}],
+            max_tokens=NARRATIVE_MAX_TOKENS, effort=NARRATIVE_EFFORT,
+        ).strip()
 
         # Save both to DB
         with get_db() as conn:

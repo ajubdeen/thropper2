@@ -63,6 +63,9 @@ PORT=5000 python game/server.py
 - `PORT`: Server port (default: 5000)
 - `SESSION_SECRET`: Flask session secret (auto-generated if not set)
 - `DEBUG_MODE=true` + `DEBUG_ERA=era_id`: Force specific era for testing
+- `NARRATIVE_MODEL` / `PREMIUM_MODEL` / `SCENE_MODEL`: override the Claude models (defaults in `game/config.py`)
+- `NARRATIVE_EFFORT` / `PREMIUM_EFFORT`: thinking effort (default `low` / `medium`)
+- `REFUSAL_FALLBACK_ENABLED=false`: turn off automatic retry on another model when a request is declined
 
 ## Key Socket Events
 
@@ -117,6 +120,7 @@ All endpoints prefixed with `/api`:
 | `eras.py` | Era definitions with historical context |
 | `prompts.py` | System prompts for Claude API |
 | `scoring.py` | Score calculation and leaderboard logic |
+| `llm.py` | Builds every Claude request (caching, effort, fallback) and reads responses |
 
 ## Changes from V1
 

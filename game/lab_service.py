@@ -17,7 +17,8 @@ from db import get_db
 from psycopg2.extras import RealDictCursor
 
 import lab_db
-from config import NARRATIVE_MODEL, PREMIUM_MODEL
+from config import NARRATIVE_MODEL, PREMIUM_MODEL, NARRATIVE_EFFORT, NARRATIVE_MAX_TOKENS
+import llm
 from game_state import GameState, GameMode, GamePhase, RegionPreference
 from eras import ERAS, get_era_by_id
 from prompts import (
@@ -341,14 +342,12 @@ def generate_narrative(user_id: str, snapshot_id: str, choice_id: str,
 
     start_time = time.time()
     try:
-        response = client.messages.create(
-            model=model_id,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            system=system_prompt,
-            messages=messages
+        raw_response = llm.create_text(
+            client, model_id, messages, system=system_prompt,
+            # Thinking counts toward the limit, so never go below the game's own ceiling.
+            max_tokens=max(max_tokens or 0, NARRATIVE_MAX_TOKENS),
+            effort=NARRATIVE_EFFORT, temperature=temperature,
         )
-        raw_response = response.content[0].text
     except Exception as e:
         logger.error(f"API call failed: {e}")
         raise
@@ -524,6 +523,9 @@ def get_all_eras() -> List[Dict[str, Any]]:
 def get_available_models() -> List[Dict[str, str]]:
     """Return list of available Claude models."""
     return [
+        {'id': 'claude-opus-5-6', 'label': 'Opus 5.6', 'description': 'Newest Opus, candidate for endings'},
+        {'id': 'claude-sonnet-5-6', 'label': 'Sonnet 5.6', 'description': 'Newest Sonnet, candidate for gameplay'},
+        {'id': 'claude-haiku-5-5', 'label': 'Haiku 5.5', 'description': 'Fastest and cheapest'},
         {'id': 'claude-opus-4-6', 'label': 'Opus 4.6', 'description': 'Most capable, slowest'},
         {'id': 'claude-sonnet-4-6', 'label': 'Sonnet 4.6', 'description': 'Latest Sonnet, fast and capable'},
         {'id': 'claude-sonnet-4-5-20250929', 'label': 'Sonnet 4.5', 'description': 'Fast, excellent quality'},
@@ -537,6 +539,6 @@ def get_default_config() -> Dict[str, Any]:
         'default_model': NARRATIVE_MODEL,
         'premium_model': PREMIUM_MODEL,
         'default_temperature': 1.0,
-        'default_max_tokens': 1500,
+        'default_max_tokens': NARRATIVE_MAX_TOKENS,
         'dice_range': {'min': 1, 'max': 20},
     }

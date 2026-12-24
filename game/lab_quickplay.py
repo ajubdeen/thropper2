@@ -321,11 +321,8 @@ class QuickPlaySession:
 
     def _get_default_model(self) -> str:
         """Get the default model from config."""
-        try:
-            from config import DEFAULT_MODEL
-            return DEFAULT_MODEL
-        except ImportError:
-            return 'claude-sonnet-4-5-20250929'
+        from config import NARRATIVE_MODEL
+        return NARRATIVE_MODEL
 
     def _auto_snapshot(self, label_suffix: str) -> Optional[str]:
         """Create a snapshot of the current state."""

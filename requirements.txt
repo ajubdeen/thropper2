@@ -13,7 +13,7 @@ gevent-websocket>=0.10.1
 psycopg2-binary>=2.9.9
 
 # AI narrative generation
-anthropic>=0.40.0
+anthropic>=1.17,<2
 
 # Image generation (portrait at game end)
 openai>=1.0.0

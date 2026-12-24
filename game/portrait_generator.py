@@ -18,6 +18,9 @@ import random
 import logging
 from typing import Optional, Dict, Any
 
+import llm
+from config import SCENE_MODEL
+
 logger = logging.getLogger(__name__)
 
 # Try to import SDKs
@@ -171,12 +174,10 @@ def extract_scene(aoa_data: dict) -> Optional[dict]:
 
     try:
         client = anthropic.Anthropic()
-        response = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
-            max_tokens=4000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = response.content[0].text.strip()
+        text = llm.create_text(
+            client, SCENE_MODEL, [{"role": "user", "content": prompt}],
+            max_tokens=8000, effort="low",
+        ).strip()
 
         # Parse JSON — handle potential markdown wrapping
         if text.startswith('```'):

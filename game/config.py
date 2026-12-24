@@ -11,14 +11,25 @@ import os
 # AI MODEL
 # =============================================================================
 
-# Claude model for turn-by-turn gameplay narration (speed matters)
-# Override with NARRATIVE_MODEL env var
+# Turn-by-turn gameplay narration (speed matters).
 NARRATIVE_MODEL = os.environ.get("NARRATIVE_MODEL", "claude-sonnet-4-6")
 
-# Claude model for high-stakes, one-time generations (quality matters)
-# Used for: ending narratives, historian narratives, pullquotes
-# Override with PREMIUM_MODEL env var
+# High-stakes, one-time generations: ending narratives, historian narratives.
 PREMIUM_MODEL = os.environ.get("PREMIUM_MODEL", "claude-opus-4-6")
+
+# Turns the finished game into a JSON scene for the portrait (one call per game).
+SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-4-5-20250929")
+
+# Effort controls how much the newer models (5.x) think before answering.
+# It is not sent to the older 4.x models. Valid: low, medium, high, xhigh, max.
+NARRATIVE_EFFORT = os.environ.get("NARRATIVE_EFFORT", "low")
+PREMIUM_EFFORT = os.environ.get("PREMIUM_EFFORT", "medium")
+
+# max_tokens is a ceiling, not a target. Thinking counts toward it, so these
+# are far above the length of a story turn. Story length is set by the prompts.
+NARRATIVE_MAX_TOKENS = int(os.environ.get("NARRATIVE_MAX_TOKENS", "8000"))
+# Used by non-streaming calls too, so keep it at 16000 or below.
+PREMIUM_MAX_TOKENS = int(os.environ.get("PREMIUM_MAX_TOKENS", "16000"))
 
 # =============================================================================
 # ERA REGIONS

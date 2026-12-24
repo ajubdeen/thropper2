@@ -36,7 +36,8 @@ except ImportError:
     print("Note: anthropic package not installed. Running in demo mode.")
 
 # Local imports
-from config import TEXT_SPEED, SHOW_DEVICE_STATUS, MODES, EUROPEAN_ERA_IDS, get_debug_era_id, NARRATIVE_MODEL, PREMIUM_MODEL
+from config import TEXT_SPEED, SHOW_DEVICE_STATUS, MODES, EUROPEAN_ERA_IDS, get_debug_era_id, NARRATIVE_MODEL, PREMIUM_MODEL, NARRATIVE_EFFORT, NARRATIVE_MAX_TOKENS
+import llm
 from game_state import GameState, GameMode, GamePhase, RegionPreference
 from time_machine import TimeMachine, select_random_era, IndicatorState
 from fulfillment import parse_anchor_adjustments, strip_anchor_tags
@@ -201,12 +202,11 @@ class NarrativeEngine:
         in_anchor_tag = False
         
         try:
-            with self.client.messages.stream(
-                model=NARRATIVE_MODEL,
-                max_tokens=1500,
-                system=self.system_prompt,
-                messages=self.messages
-            ) as api_stream:
+            request = llm.build_request(
+                NARRATIVE_MODEL, self.messages, system=self.system_prompt,
+                max_tokens=NARRATIVE_MAX_TOKENS, effort=NARRATIVE_EFFORT,
+            )
+            with llm.messages_api(self.client, request).stream(**request) as api_stream:
                 for text in api_stream.text_stream:
                     if first_token:
                         spinner.stop()
