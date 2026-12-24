@@ -536,8 +536,32 @@ class GameAPI:
     # GAME FLOW
     # =========================================================================
     
+    def _reset_for_new_game(self):
+        """Forget everything about the previous game played in this session.
+
+        A new game used to reuse the old game's state and id: the storyteller
+        was told about the previous game's eras and people, scores and turn
+        counts carried over, and the new game overwrote the old one's save and
+        shared its leaderboard id.
+        """
+        self.state = GameState()
+        self.narrator = None
+        self.current_era = None
+        self.current_game = None
+        self._selected_region = RegionPreference.WORLDWIDE
+        self._ending_narrative = ""
+        self._pending_action = None
+        self.last_dice_roll = None
+        if hasattr(self, "_portrait_state"):
+            del self._portrait_state  # a running portrait still links itself by game id
+        new_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        if new_id == self.game_id:  # same second as the previous game
+            new_id += "b"
+        self.game_id = new_id
+
     def start_game(self) -> Generator[Dict, None, None]:
         """Initialize a new game, yield setup messages"""
+        self._reset_for_new_game()
         yield emit(MessageType.TITLE, {
             "title": "ANACHRON",
             "tagline": "How will you fare in another era?"
@@ -1889,17 +1913,19 @@ class GameAPI:
         choices = []
         for line in clean_response.split('\n'):
             line = line.strip()
-            match = re.match(r'^\[([A-C])\]\s*(.+)$', line, re.IGNORECASE)
+            # Accepts [A], (A) and A) so a small formatting slip does not lose the choices.
+            match = re.match(r'^(?:\[([A-C])\]|\(([A-C])\)|([A-C])\))\s*(.+)$', line, re.IGNORECASE)
             if match:
-                choice_text = match.group(2).strip()
+                choice_id = (match.group(1) or match.group(2) or match.group(3)).upper()
+                choice_text = match.group(4).strip()
                 choice_text = re.sub(r'\s*<[^>]+>.*$', '', choice_text)
                 choice_text = re.sub(r'\s*SCORES:.*$', '', choice_text, flags=re.IGNORECASE)
-                if choice_text and len(choice_text) > 3:
+                if choice_text and len(choice_text) > 3 and choice_id not in [c['id'] for c in choices]:
                     choices.append({
-                        'id': match.group(1).upper(),
+                        'id': choice_id,
                         'text': choice_text
                     })
-        
+
         return choices[:3]
 
 

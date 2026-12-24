@@ -479,17 +479,15 @@ def parse_anchor_adjustments(response: str) -> Dict[str, int]:
     
     adjustments = {"belonging": 0, "legacy": 0, "freedom": 0}
     
-    match = re.search(
-        r'<anchors>\s*belonging\[([+\-]?\d+)\]\s*legacy\[([+\-]?\d+)\]\s*freedom\[([+\-]?\d+)\]\s*</anchors>',
-        response,
-        re.IGNORECASE
-    )
-    
-    if match:
-        adjustments["belonging"] = int(match.group(1))
-        adjustments["legacy"] = int(match.group(2))
-        adjustments["freedom"] = int(match.group(3))
-    
+    # Read each anchor on its own, so a different order, commas or a missing
+    # anchor in the tag does not silently zero the whole turn's scores.
+    blocks = re.findall(r'<anchors>(.*?)</anchors>', response, re.IGNORECASE | re.DOTALL)
+    if blocks:
+        for name, value in re.findall(
+            r'(belonging|legacy|freedom)\s*[\[\(:=]?\s*([+\-]?\d+)', blocks[-1], re.IGNORECASE
+        ):
+            adjustments[name.lower()] = int(value)
+
     return adjustments
 
 

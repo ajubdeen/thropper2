@@ -114,3 +114,63 @@ class FallbackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TolerantParsingTests(unittest.TestCase):
+    """Small format slips by the storyteller must not lose scores or choices."""
+
+    def test_anchor_formats(self):
+        from fulfillment import parse_anchor_adjustments as parse
+
+        want = {"belonging": 5, "legacy": -2, "freedom": 0}
+        for text in (
+            "<anchors>belonging[+5] legacy[-2] freedom[0]</anchors>",
+            "<anchors>belonging[+5], legacy[-2], freedom[0]</anchors>",
+            "<anchors>legacy[-2] freedom[0] belonging[+5]</anchors>",
+            "<ANCHORS>\nbelonging: +5\nlegacy: -2\nfreedom: 0\n</ANCHORS>",
+            "<anchors>belonging[+5] legacy[-2]</anchors>",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse("Story.\n[A] One\n" + text), want)
+        self.assertEqual(parse("No tag here."), {"belonging": 0, "legacy": 0, "freedom": 0})
+
+    def test_choice_formats(self):
+        import game_api
+
+        parse = game_api.GameAPI._parse_choices
+        for a, b, c in (("[A]", "[B]", "[C]"), ("**[A]**", "**[B]**", "**[C]**"), ("(A)", "(B)", "(C)"), ("A)", "B)", "C)")):
+            with self.subTest(style=a):
+                reply = f"The story. A man walks in.\n\n{a} Go to the mill\n{b} Speak with Mary\n{c} Wait for dark\n<anchors>belonging[+1] legacy[0] freedom[0]</anchors>"
+                got = parse(None, reply)
+                self.assertEqual([x["id"] for x in got], ["A", "B", "C"])
+                self.assertEqual(got[0]["text"], "Go to the mill")
+
+
+class NewGameTests(unittest.TestCase):
+    """Starting a new game in the same session must not inherit the last game."""
+
+    def test_new_game_starts_clean(self):
+        import game_api
+
+        api = game_api.GameAPI(user_id="unit-test")
+        first_state, first_id = api.state, api.game_id
+        api.state.fulfillment.belonging.value = 55
+        api.state.game_events.append({"type": "relationship", "name": "Silas Greer"})
+        api.state.last_narrative = "The previous game's last scene."
+        api.current_era = {"name": "Old Era"}
+        api._ending_narrative = "old ending"
+        api._pending_action = "continue_to_score"
+        api.game_id = "20260101_000000"
+
+        list(api.start_game())
+
+        self.assertIsNot(api.state, first_state)
+        self.assertNotEqual(api.game_id, "20260101_000000")
+        self.assertEqual(api.state.fulfillment.belonging.value, 0)
+        self.assertEqual(api.state.game_events, [])
+        self.assertEqual(api.state.last_narrative, "")
+        self.assertIsNone(api.current_era)
+        self.assertIsNone(api.narrator)
+        self.assertEqual(api._ending_narrative, "")
+        self.assertIsNone(api._pending_action)
+        self.assertTrue(first_id)

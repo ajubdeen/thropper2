@@ -176,6 +176,7 @@ class Storage:
                        FROM leaderboard_entries l
                        LEFT JOIN aoa_entries a ON l.game_id = a.game_id
                             AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                            AND a.user_id = l.user_id
                        WHERE """ + self.HAS_STORY + """
                        ORDER BY l.total_score DESC LIMIT %s""",
                     (limit,)
@@ -191,6 +192,7 @@ class Storage:
                        FROM leaderboard_entries l
                        LEFT JOIN aoa_entries a ON l.game_id = a.game_id
                             AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                            AND a.user_id = l.user_id
                        WHERE l.user_id = %s AND """ + self.HAS_STORY + """
                        ORDER BY l.total_score DESC LIMIT %s""",
                     (user_id, limit)
@@ -205,6 +207,7 @@ class Storage:
                     """SELECT COUNT(*) FROM leaderboard_entries l
                        LEFT JOIN aoa_entries a ON l.game_id = a.game_id
                             AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                            AND a.user_id = l.user_id
                        WHERE l.total_score > %s AND """ + self.HAS_STORY,
                     (total_score,)
                 )
