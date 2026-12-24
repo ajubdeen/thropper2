@@ -174,6 +174,10 @@ export default function GamePage() {
   const [initialized, setInitialized] = useState(false);
   const [phase, setPhase] = useState<GamePhase>("connecting");
   const [playerName, setPlayerName] = useState("");
+
+  useEffect(() => {
+    inGameRef.current = phase === "gameplay";
+  }, [phase]);
   const [narrative, setNarrative] = useState("");
   const [choices, setChoices] = useState<Choice[]>([]);
   const [canQuit, setCanQuit] = useState(true);
@@ -191,6 +195,9 @@ export default function GamePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("The story unfolds...");
   const [waitingAction, setWaitingAction] = useState<string | null>(null);
+  const [gameError, setGameError] = useState<{ message: string; retryAction?: string } | null>(null);
+  // True while a game is on screen; read by the socket handler after a reconnect.
+  const inGameRef = useRef(false);
   const [savedGames, setSavedGames] = useState<SavedGame[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [showGlobalLeaderboard, setShowGlobalLeaderboard] = useState(true);
@@ -239,7 +246,13 @@ export default function GamePage() {
     switch (msg.type) {
       case "ready":
         setInitialized(true);
-        socketRef.current?.emit('list_saves');
+        if (msg.data?.reattached && inGameRef.current) {
+          // The connection dropped mid-game and the server kept our session:
+          // carry on where we were instead of going back to the menu.
+          socketRef.current?.emit('sync');
+        } else {
+          socketRef.current?.emit('list_saves');
+        }
         break;
         
       case "user_games":
@@ -351,6 +364,7 @@ export default function GamePage() {
         break;
 
       case "narrative_chunk":
+        setGameError(null);
         setNarrative(prev => prev + (msg.data.text || ""));
         setIsLoading(false);
         break;
@@ -407,6 +421,7 @@ export default function GamePage() {
         
       case "error":
         console.error("Game error:", msg.data.message);
+        setGameError({ message: msg.data.message || "Something went wrong.", retryAction: msg.data.retry_action });
         setIsLoading(false);
         break;
 
@@ -497,7 +512,16 @@ export default function GamePage() {
     socketRef.current?.emit('enter_first_era');
   };
 
+  const retryFailedAction = () => {
+    const action = gameError?.retryAction;
+    setGameError(null);
+    if (!action) return;
+    setIsLoading(true);
+    socketRef.current?.emit(action);
+  };
+
   const makeChoice = (choiceId: string) => {
+    setGameError(null);
     setNarrative("");
     setChoices([]);
     setShowEraSummary(false);
@@ -641,6 +665,28 @@ export default function GamePage() {
             {wisdomPrefix} {currentWisdom.insight}
           </p>
           <p className="text-xs text-amber-600 mt-3 italic">Tap to dismiss</p>
+        </div>
+      </div>
+    );
+  };
+
+  // Shown when the storyteller could not answer; nothing is lost and the player can retry.
+  const ErrorBanner = () => {
+    if (!gameError) return null;
+
+    return (
+      <div className="fixed top-16 left-4 right-4 z-50">
+        <div className="max-w-md mx-auto p-4 rounded-lg border border-red-700/70 bg-gray-950/95 shadow-lg">
+          <p className="text-red-200 text-sm leading-relaxed">{gameError.message}</p>
+          <p className="text-xs text-gray-400 mt-2">
+            {gameError.retryAction ? "Nothing was lost." : "Nothing was lost. Pick a choice to try again."}
+          </p>
+          <div className="flex gap-2 mt-3">
+            {gameError.retryAction && (
+              <Button size="sm" onClick={retryFailedAction}>Try again</Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setGameError(null)}>Dismiss</Button>
+          </div>
         </div>
       </div>
     );
@@ -1429,6 +1475,7 @@ export default function GamePage() {
           and replay their pop-up animation. */}
       {MilestoneToast()}
       {WisdomCard()}
+      {ErrorBanner()}
       {ResumeProgressModal()}
     </div>
   );

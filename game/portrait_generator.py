@@ -293,6 +293,54 @@ def _update_aoa_portrait(entry_id: str, image_path: str, prompt_text: str):
         logger.error(f"Failed to update AoA portrait: {e}")
 
 
+def link_portrait_to_game(game_id: str, image_path: str) -> int:
+    """Attach a finished portrait to the game's Annals entry, if it has none yet.
+
+    Works from the game id alone, so it does not depend on the player's
+    session still being the one that started the portrait.
+    """
+    try:
+        from db import get_db
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE aoa_entries SET portrait_image_path = %s
+                       WHERE game_id = %s AND (portrait_image_path IS NULL OR portrait_image_path = '')""",
+                    (image_path, game_id)
+                )
+                return cur.rowcount
+    except Exception as e:
+        logger.error(f"Failed to link portrait for game {game_id}: {e}")
+        return 0
+
+
+def link_orphan_portraits() -> int:
+    """Attach portraits that were painted but never linked to their Annals entry.
+
+    That happens when the player's connection or the server restarts between
+    the ending and the score screen. Safe to run at every startup.
+    """
+    linked = 0
+    try:
+        from db import get_db
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT game_id FROM aoa_entries WHERE portrait_image_path IS NULL OR portrait_image_path = ''"
+                )
+                game_ids = [row[0] for row in cur.fetchall() if row[0]]
+    except Exception as e:
+        logger.error(f"Orphan portrait check failed: {e}")
+        return 0
+    for game_id in game_ids:
+        filename = f"portrait_{game_id}.png"
+        if os.path.isfile(os.path.join(PORTRAITS_DIR, filename)):
+            linked += link_portrait_to_game(game_id, f"/portraits/{filename}")
+    if linked:
+        logger.info(f"Linked {linked} orphan portrait(s) to their Annals entries")
+    return linked
+
+
 def generate_portrait(entry_id: str) -> Optional[str]:
     """
     Orchestrator: generate a portrait image for an AoA entry.

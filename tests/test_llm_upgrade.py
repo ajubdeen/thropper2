@@ -323,33 +323,37 @@ class EngineAfterUpgrade(unittest.TestCase):
     def test_refused_stream_reports_refusal_and_discards_partial_text(self):
         self.client.messages.stream_chunks = ["PARTIAL-REFUSED-TEXT"]
         self.client.messages.stream_stop_reason = "refusal"
-        messages, result = drain(self.engine.generate_streaming("go"))
-        errors = [m for m in messages if m["type"] == "error"]
-        self.assertEqual(len(errors), 1)
-        self.assertEqual(errors[0]["data"]["kind"], "refusal")
-        self.assertNotIn("PARTIAL-REFUSED-TEXT", result)
-        self.assertNotIn("PARTIAL-REFUSED-TEXT", self.engine.messages[-1]["content"])
+        import game_api
+
+        with self.assertRaises(game_api.NarrationFailed) as caught:
+            drain(self.engine.generate_streaming("go"))
+        self.assertEqual(caught.exception.info["kind"], "refusal")
+        self.assertEqual(self.engine.messages, [])
 
     def test_billing_failure_is_labelled_and_hides_details(self):
         self.client.messages.raise_exc = FakeAPIError(
             400, "Error code: 400 - Your credit balance is too low to access the Anthropic API"
         )
+        import game_api
+
         with self.assertLogs(level="ERROR") as logs:
-            messages, result = drain(self.engine.generate_streaming("go"))
-        errors = [m for m in messages if m["type"] == "error"]
-        self.assertEqual(len(errors), 1)
-        self.assertEqual(errors[0]["data"]["kind"], "billing")
-        self.assertNotIn("credit", errors[0]["data"]["message"].lower())
+            with self.assertRaises(game_api.NarrationFailed) as caught:
+                drain(self.engine.generate_streaming("go"))
+        self.assertEqual(caught.exception.info["kind"], "billing")
+        self.assertNotIn("credit", caught.exception.info["message"].lower())
         # The real reason must be in the server log so an outage is visible.
         self.assertTrue(any("billing" in line for line in logs.output))
-        self.assertTrue(result)  # unchanged: game still falls back to demo text
+        self.assertEqual(self.engine.messages, [])
 
     def test_non_streaming_failure_is_logged_not_swallowed(self):
         self.client.messages.raise_exc = FakeAPIError(401, "invalid x-api-key")
+        import game_api
+
         with self.assertLogs(level="ERROR") as logs:
-            result = self.engine.generate("write the chronicle")
+            with self.assertRaises(game_api.NarrationFailed):
+                self.engine.generate("write the chronicle")
         self.assertTrue(any("auth" in line for line in logs.output))
-        self.assertTrue(result)
+        self.assertEqual(self.engine.messages, [])
 
 
 # ---------------------------------------------------------------------------

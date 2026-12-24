@@ -160,6 +160,13 @@ class Storage:
                 ))
                 return dict(cur.fetchone())
 
+    # Only games with a finished story are listed: either a historian's account
+    # or a real ending/debrief. Games that ended during an outage have an empty
+    # ending or (before 2026-12-23) the engine's placeholder turn text.
+    HAS_STORY = """(COALESCE(a.historian_narrative, '') <> ''
+                    OR (COALESCE(l.ending_narrative, '') <> ''
+                        AND l.ending_narrative NOT LIKE 'Your choice sets events in motion%%'))"""
+
     def get_top_scores(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get top leaderboard scores with portrait image paths."""
         with get_db() as conn:
@@ -168,6 +175,8 @@ class Storage:
                     """SELECT l.*, a.portrait_image_path, a.historian_narrative
                        FROM leaderboard_entries l
                        LEFT JOIN aoa_entries a ON l.game_id = a.game_id
+                            AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                       WHERE """ + self.HAS_STORY + """
                        ORDER BY l.total_score DESC LIMIT %s""",
                     (limit,)
                 )
@@ -181,7 +190,8 @@ class Storage:
                     """SELECT l.*, a.portrait_image_path, a.historian_narrative
                        FROM leaderboard_entries l
                        LEFT JOIN aoa_entries a ON l.game_id = a.game_id
-                       WHERE l.user_id = %s
+                            AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                       WHERE l.user_id = %s AND """ + self.HAS_STORY + """
                        ORDER BY l.total_score DESC LIMIT %s""",
                     (user_id, limit)
                 )
@@ -192,7 +202,10 @@ class Storage:
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT COUNT(*) FROM leaderboard_entries WHERE total_score > %s",
+                    """SELECT COUNT(*) FROM leaderboard_entries l
+                       LEFT JOIN aoa_entries a ON l.game_id = a.game_id
+                            AND a.final_era = l.final_era AND a.ending_type = l.ending_type
+                       WHERE l.total_score > %s AND """ + self.HAS_STORY,
                     (total_score,)
                 )
                 count = cur.fetchone()[0]

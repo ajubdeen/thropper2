@@ -105,3 +105,19 @@ class ResumeNarrativeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LeaderboardJoinTests(unittest.TestCase):
+    """A game id can have several leaderboard rows (a finished game that was
+    later resumed and abandoned). Only the row for the same ending may show
+    the Annals story and portrait."""
+
+    def test_join_matches_era_and_ending(self):
+        import os
+
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "game", "db.py")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertEqual(source.count("LEFT JOIN aoa_entries a ON l.game_id = a.game_id"), 3)
+        self.assertEqual(source.count("AND a.final_era = l.final_era AND a.ending_type = l.ending_type"), 3)
+        self.assertEqual(source.count("self.HAS_STORY"), 3)

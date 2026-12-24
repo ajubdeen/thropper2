@@ -72,12 +72,17 @@ class StreamingBaseline(unittest.TestCase):
         self.assertEqual(kwargs["system"], "SYSTEM PROMPT FOR TESTS")
         self.assertEqual(kwargs["messages"][0], {"role": "user", "content": "the player prompt"})
 
-    def test_api_failure_emits_error_and_game_keeps_going(self):
+    def test_api_failure_raises_and_leaves_conversation_untouched(self):
+        # A failed call must never be replaced by placeholder text: during past
+        # outages that let players score points on fake turns.
+        import game_api
+
         self.client.messages.raise_exc = FakeAPIError(500, "boom")
-        messages, result = drain(self.engine.generate_streaming("the player prompt"))
-        self.assertTrue(any(m["type"] == "error" for m in messages))
-        self.assertTrue(result)  # falls back to demo text, never empty
-        self.assertEqual(self.engine.messages[-1]["role"], "assistant")
+        before = list(self.engine.messages)
+        with self.assertRaises(game_api.NarrationFailed) as caught:
+            drain(self.engine.generate_streaming("the player prompt"))
+        self.assertEqual(caught.exception.info["kind"], "overloaded")
+        self.assertEqual(self.engine.messages, before)
 
     def test_demo_mode_without_client_still_streams(self):
         engine = make_engine(None)

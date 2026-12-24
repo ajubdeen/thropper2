@@ -14,6 +14,7 @@ Features:
 - Intent-based choice resolution (not position-based)
 """
 
+import copy
 import json
 import random
 import re
@@ -132,6 +133,19 @@ def emit(msg_type: str, data: Dict[str, Any] = None) -> Dict[str, Any]:
 HIDDEN_TAGS = ("anchors", "character_name", "key_npc", "wisdom")
 
 
+class NarrationFailed(Exception):
+    """The narrator could not produce text (API error, refusal, outage).
+
+    The game must not carry on with placeholder text: during past outages
+    that let players rack up points on fake turns and put placeholder text on
+    the leaderboard. Callers undo the action and let the player retry.
+    """
+
+    def __init__(self, info: Dict):
+        super().__init__(info.get("message", "narration failed"))
+        self.info = info
+
+
 class HiddenTagFilter:
     """Removes hidden <tag>...</tag> blocks from streamed text.
 
@@ -232,7 +246,11 @@ class NarrativeEngine:
                 chunk = word + (' ' if i < len(words) - 1 else '')
                 yield emit(MessageType.NARRATIVE_CHUNK, {"text": chunk})
         else:
-            response = yield from self._api_call_streaming(model=model or NARRATIVE_MODEL, temperature=temperature)
+            try:
+                response = yield from self._api_call_streaming(model=model or NARRATIVE_MODEL, temperature=temperature)
+            except NarrationFailed:
+                self.messages.pop()  # the unanswered prompt must not stay in the conversation
+                raise
 
         self.messages.append({"role": "assistant", "content": response})
         return response
@@ -249,7 +267,11 @@ class NarrativeEngine:
         if not self.client:
             response = self._demo_response(user_prompt)
         else:
-            response = self._api_call(model=model or PREMIUM_MODEL)
+            try:
+                response = self._api_call(model=model or PREMIUM_MODEL)
+            except NarrationFailed:
+                self.messages.pop()
+                raise
 
         self.messages.append({"role": "assistant", "content": response})
         return response
@@ -287,9 +309,8 @@ class NarrativeEngine:
         except Exception as e:
             info = llm.describe_error(e)
             logger.error("Narration failed kind=%s model=%s detail=%s", info["kind"], model, e)
-            yield emit(MessageType.ERROR, {"message": info["message"], "kind": info["kind"]})
-            response = self._demo_response("")
-        
+            raise NarrationFailed(info) from e
+
         return response
     
     def _api_call(self, model: str = PREMIUM_MODEL) -> str:
@@ -303,7 +324,7 @@ class NarrativeEngine:
         except Exception as e:
             info = llm.describe_error(e)
             logger.error("Narration failed kind=%s model=%s detail=%s", info["kind"], model, e)
-            return self._demo_response("")
+            raise NarrationFailed(info) from e
     
     def _demo_response(self, prompt: str) -> str:
         """Demo response when API unavailable"""
@@ -507,6 +528,7 @@ class GameAPI:
         self.dice_roll_override = None     # int: 1-20
         
         # Ending narrative for stay-forever endings
+        self._pending_action = None
         self._ending_narrative = ""
     
     # =========================================================================
@@ -601,7 +623,51 @@ class GameAPI:
     
     def enter_first_era(self) -> Generator[Dict, None, None]:
         """Enter the first random era"""
-        yield from self._enter_random_era()
+        yield from self._guarded(self._enter_random_era(), retry_action="enter_first_era")
+
+    def _snapshot(self) -> Dict:
+        """Everything a player action can change, so a failed action can be undone."""
+        return {
+            "state": copy.deepcopy(self.state),
+            "messages": copy.deepcopy(self.narrator.messages),
+            "system_prompt": self.narrator.system_prompt,
+            "current_era": self.current_era,
+            "ending_narrative": getattr(self, "_ending_narrative", ""),
+        }
+
+    def _restore(self, snapshot: Dict):
+        self.state = snapshot["state"]
+        self.narrator.game_state = self.state
+        self.narrator.messages = snapshot["messages"]
+        self.narrator.system_prompt = snapshot["system_prompt"]
+        self.current_era = snapshot["current_era"]
+        self._ending_narrative = snapshot["ending_narrative"]
+
+    def _guarded(self, action: Generator[Dict, None, None], retry_action: str = None) -> Generator[Dict, None, None]:
+        """Run a player action; if narration fails, undo it and tell the player.
+
+        retry_action names the socket event the page should offer as "Try again"
+        (used where there are no choices on screen to pick again).
+        """
+        snapshot = self._snapshot()
+        try:
+            yield from action
+        except NarrationFailed as failure:
+            self._restore(snapshot)
+            error = {"message": failure.info["message"], "kind": failure.info["kind"]}
+            if retry_action:
+                error["retry_action"] = retry_action
+            yield emit(MessageType.ERROR, error)
+            if retry_action:
+                return
+            # Put the previous scene and its choices back on screen.
+            if self.state.last_narrative:
+                yield emit(MessageType.NARRATIVE, {
+                    "text": strip_event_tags(strip_anchor_tags(self.state.last_narrative)).strip(),
+                    "is_resume": True,
+                })
+            yield from self._re_emit_choices()
+            yield self._get_device_status()
     
     # =========================================================================
     # SAVE/LOAD/RESUME
@@ -632,6 +698,8 @@ class GameAPI:
             return
         
         self.state = loaded_state
+        self._ending_narrative = ""
+        self._pending_action = None
         self.game_id = game_id
         
         # Restore current era reference
@@ -652,6 +720,26 @@ class GameAPI:
             "current_era": self.state.current_era.era_name if self.state.current_era else None
         })
     
+    def sync(self) -> Generator[Dict, None, None]:
+        """Re-send the current scene after the player's connection dropped.
+
+        Unlike resume_game this works from the live session, so it also covers
+        the moments between an ending or departure and the player's "continue".
+        """
+        pending = getattr(self, "_pending_action", None)
+        if pending == "continue_to_score":
+            ending = getattr(self, "_ending_narrative", "")
+            if ending:
+                yield emit(MessageType.NARRATIVE, {
+                    "text": strip_event_tags(strip_anchor_tags(ending)).strip(),
+                    "is_resume": True,
+                })
+            yield emit(MessageType.WAITING_INPUT, {"action": pending})
+        elif pending == "continue_to_next_era":
+            yield emit(MessageType.WAITING_INPUT, {"action": pending})
+        elif self.current_era and self.state.phase != GamePhase.ENDED:
+            yield from self.resume_game()
+
     def resume_game(self) -> Generator[Dict, None, None]:
         """
         Resume a loaded game, providing full context for the player to pick up.
@@ -748,6 +836,11 @@ class GameAPI:
         else:
             scores = leaderboard.get_user_scores(self.user_id, limit)
         
+        # Stored endings are raw model output; hidden tags are stripped for display.
+        for entry in scores:
+            if entry.get("ending_narrative"):
+                entry["ending_narrative"] = strip_event_tags(strip_anchor_tags(entry["ending_narrative"])).strip()
+
         yield emit(MessageType.LEADERBOARD, {
             "global": global_board,
             "user_id": self.user_id if not global_board else None,
@@ -838,6 +931,10 @@ class GameAPI:
     # =========================================================================
     
     def make_choice(self, choice: str) -> Generator[Dict, None, None]:
+        """Process a player choice. A failed narration undoes the whole action."""
+        yield from self._guarded(self._make_choice(choice))
+
+    def _make_choice(self, choice: str) -> Generator[Dict, None, None]:
         """
         Process a player choice (A, B, C, or Q).
         
@@ -1256,11 +1353,13 @@ class GameAPI:
         if self.current_game:
             self.history.add_narrative(self.current_game, "[You activate the time machine]\n" + response)
         
+        self._pending_action = "continue_to_next_era"
         yield emit(MessageType.WAITING_INPUT, {"action": "continue_to_next_era"})
     
     def continue_to_next_era(self) -> Generator[Dict, None, None]:
         """Continue to the next era after departure"""
-        yield from self._enter_random_era()
+        self._pending_action = None
+        yield from self._guarded(self._enter_random_era(), retry_action="continue_to_next_era")
     
     def _handle_stay_forever(self) -> Generator[Dict, None, None]:
         """Handle player choosing to stay forever"""
@@ -1371,6 +1470,7 @@ class GameAPI:
             logger.error(f"Portrait background start failed (non-fatal): {e}")
 
         # Wait for user to click continue before showing score
+        self._pending_action = "continue_to_score"
         yield emit(MessageType.WAITING_INPUT, {"action": "continue_to_score"})
     
     def _start_portrait_background(self):
@@ -1398,7 +1498,8 @@ class GameAPI:
             'player_narrative': getattr(self, '_ending_narrative', ''),
             'historian_narrative': '',  # Not yet generated — sufficient for scene extraction
         }
-        image_id = f"portrait_{self.game_id}"
+        game_id = self.game_id
+        image_id = f"portrait_{game_id}"
 
         # Thread-safe state shared between game thread and background thread
         self._portrait_state = {
@@ -1421,12 +1522,16 @@ class GameAPI:
                     portrait_generator._update_aoa_portrait(entry_id, path, '')
                 except Exception as e:
                     logger.error(f"Portrait DB update failed: {e}")
+            elif path:
+                # The entry may have been saved by another session (reconnect).
+                portrait_generator.link_portrait_to_game(game_id, path)
 
         threading.Thread(target=_generate, daemon=True).start()
         logger.info(f"Portrait generation started in background for game {self.game_id}")
 
     def continue_to_score(self) -> Generator[Dict, None, None]:
         """Continue to show the final score after the narrative"""
+        self._pending_action = None
         # Calculate and emit score, passing the stored ending narrative
         ending_narrative = getattr(self, '_ending_narrative', '')
         yield from self._emit_final_score(ending_narrative=ending_narrative)
@@ -1452,6 +1557,8 @@ class GameAPI:
             response = ""
 
             # Stream the narrative (premium model for quality)
+            # Quitting must always work, even during an outage: if the debrief
+            # cannot be written, finish without one (never with placeholder text).
             generator = self.narrator.generate_streaming(prompt, model=PREMIUM_MODEL)
             try:
                 while True:
@@ -1459,10 +1566,9 @@ class GameAPI:
                     yield msg
             except StopIteration as e:
                 response = e.value if e.value else ""
-            
-            if not response:
-                response = self.narrator.messages[-1]["content"] if self.narrator.messages else ""
-            
+            except NarrationFailed:
+                response = ""
+
             # Store ending narrative (raw - tags stripped before display)
             self._ending_narrative = response
             
@@ -1560,7 +1666,11 @@ class GameAPI:
             if aoa_entry:
                 # Generate historian narrative using AI
                 historian_prompt = get_historian_narrative_prompt(aoa_entry)
-                historian_narrative = self.narrator.generate(historian_prompt)
+                try:
+                    historian_narrative = self.narrator.generate(historian_prompt)
+                except NarrationFailed:
+                    # Keep the entry; the player's own ending is shown instead.
+                    historian_narrative = ""
                 aoa_entry.historian_narrative = historian_narrative
 
                 # Save to annals
@@ -1802,6 +1912,10 @@ class GameSession:
         """Load a saved game"""
         return list(self.api.load_game(game_id))
     
+    def sync(self) -> List[Dict]:
+        """Re-send the current scene after a reconnect"""
+        return list(self.api.sync())
+
     def resume(self) -> List[Dict]:
         """Resume loaded game with full context"""
         return list(self.api.resume_game())

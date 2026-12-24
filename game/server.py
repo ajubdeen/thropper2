@@ -72,6 +72,13 @@ init_db()
 from prompt_overrides import load_overrides_from_db
 load_overrides_from_db()
 
+# Attach any finished portraits that never got linked to their Annals entry.
+try:
+    from portrait_generator import link_orphan_portraits
+    link_orphan_portraits()
+except Exception as e:
+    logger.error(f"Orphan portrait linking skipped: {e}")
+
 socketio = SocketIO(
     app,
     cors_allowed_origins="*",
@@ -112,6 +119,27 @@ from game_api import GameSession
 
 sessions = {}
 
+# The newest session of each signed-in player, kept after their socket drops so
+# that a reconnect continues the same game instead of starting from the menu.
+# (A dropped socket used to lose the ending text and the portrait link.)
+user_sessions = {}
+
+
+def send(session_data, messages):
+    """Send game messages to wherever this session's player is connected now."""
+    for msg in messages:
+        socketio.emit('message', msg, to=session_data['sid'])
+
+
+def run_action(session_data, action):
+    """Run a slow game action. Its result follows the player across a reconnect."""
+    session_data['busy'] = True
+    try:
+        messages = action()
+    finally:
+        session_data['busy'] = False
+    send(session_data, messages)
+
 
 def get_session(sid):
     """Get session or emit error"""
@@ -136,15 +164,43 @@ def handle_init(data):
     user_id = data.get('user_id', 'anonymous')
     logger.info(f"Initializing session for {sid} with user_id: {user_id}")
     
+    # A player whose socket dropped mid-game gets their session back.
+    previous = user_sessions.get(user_id) if user_id != 'anonymous' else None
+    if previous and not previous['connected'] and previous['session'].api.current_era:
+        previous['sid'] = sid
+        previous['connected'] = True
+        sessions[sid] = previous
+        logger.info(f"Reattached existing session for {sid}")
+        emit('message', {'type': 'ready', 'data': {'user_id': user_id, 'reattached': True}})
+        return
+
     # Create session with user_id
     session = GameSession(user_id=user_id)
     sessions[sid] = {
         'session': session,
-        'user_id': user_id
+        'user_id': user_id,
+        'sid': sid,
+        'connected': True,
+        'busy': False,
     }
-    
+    if user_id != 'anonymous':
+        user_sessions[user_id] = sessions[sid]
+
     # Emit ready event - let frontend decide what to do
     emit('message', {'type': 'ready', 'data': {'user_id': user_id}})
+
+
+@socketio.on('sync')
+def handle_sync():
+    """After a reconnect: put the current scene back on the player's screen."""
+    session_data = get_session(request.sid)
+    if not session_data:
+        return
+    if session_data['busy']:
+        # A turn is still being written; its result will arrive on this socket.
+        emit('message', {'type': 'loading', 'data': {'message': 'The story unfolds...'}})
+        return
+    send(session_data, session_data['session'].sync())
 
 
 @socketio.on('new_game')
@@ -168,6 +224,7 @@ def handle_disconnect():
     logger.info(f"Client disconnected: {sid}")
     
     if sid in sessions:
+        sessions[sid]['connected'] = False
         del sessions[sid]
 
 
@@ -217,9 +274,7 @@ def handle_enter_first_era():
         return
     
     session = session_data['session']
-    messages = session.enter_first_era()
-    for msg in messages:
-        emit('message', msg)
+    run_action(session_data, session.enter_first_era)
 
 
 @socketio.on('choose')
@@ -232,9 +287,7 @@ def handle_choose(data):
     
     session = session_data['session']
     choice = data.get('choice', 'A')
-    messages = session.choose(choice)
-    for msg in messages:
-        emit('message', msg)
+    run_action(session_data, lambda: session.choose(choice))
 
 
 @socketio.on('continue_to_next_era')
@@ -246,9 +299,7 @@ def handle_continue_to_next_era():
         return
     
     session = session_data['session']
-    messages = session.continue_to_next_era()
-    for msg in messages:
-        emit('message', msg)
+    run_action(session_data, session.continue_to_next_era)
 
 
 @socketio.on('continue_to_score')
@@ -260,9 +311,7 @@ def handle_continue_to_score():
         return
     
     session = session_data['session']
-    messages = session.continue_to_score()
-    for msg in messages:
-        emit('message', msg)
+    run_action(session_data, session.continue_to_score)
 
 
 @socketio.on('get_state')
@@ -370,9 +419,14 @@ def handle_restart():
     session = GameSession(user_id=user_id)
     sessions[sid] = {
         'session': session,
-        'user_id': user_id
+        'user_id': user_id,
+        'sid': sid,
+        'connected': True,
+        'busy': False,
     }
-    
+    if user_id != 'anonymous':
+        user_sessions[user_id] = sessions[sid]
+
     messages = session.start()
     for msg in messages:
         emit('message', msg)
