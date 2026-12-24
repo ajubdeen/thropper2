@@ -988,7 +988,8 @@ def generate_image():
     if not prompt:
         return jsonify({'error': 'prompt is required'}), 400
 
-    model = data.get('model', 'gpt-image-1.5')
+    from config import IMAGE_MODEL
+    model = data.get('model') or IMAGE_MODEL
     quality = data.get('quality', 'medium')
     size = data.get('size', '1536x1024')
     entry_id = (data.get('entry_id') or '').strip()

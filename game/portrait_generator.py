@@ -5,7 +5,7 @@ Generates cinematic ensemble portrait images at the end of a game when a player
 chooses to stay. Uses a two-stage approach:
   1. Claude extracts structured visual scene data from the narrative
   2. Scene data is assembled into a detailed image prompt
-  3. OpenAI gpt-image-1.5 generates the portrait image
+  3. OpenAI (config.IMAGE_MODEL) generates the portrait image
 
 The resulting image is saved to static/portraits/ and the path stored in aoa_entries.
 """
@@ -19,7 +19,7 @@ import logging
 from typing import Optional, Dict, Any
 
 import llm
-from config import SCENE_MODEL
+from config import SCENE_MODEL, IMAGE_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ Return ONLY a JSON object (no markdown, no explanation) with these keys:
 
 # ---------------------------------------------------------------------------
 # Stage 2: Image Prompt Template (fixed sections + dynamic fill)
-# gpt-image-1 has no practical prompt length limit — use full detail.
+# The image model has no practical prompt length limit — use full detail.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ def generate_portrait(entry_id: str) -> Optional[str]:
     1. Load AoA data from DB
     2. Extract scene via Claude
     3. Build detailed image prompt
-    4. Generate image via OpenAI gpt-image-1
+    4. Generate image via OpenAI (config.IMAGE_MODEL)
     5. Save image and update DB
 
     Returns the serving path (e.g. "/portraits/aoa_xxx.png") or None.
@@ -326,22 +326,22 @@ def generate_portrait(entry_id: str) -> Optional[str]:
         logger.error("Scene extraction failed, cannot generate portrait")
         return None
 
-    # 3. Build detailed prompt (no length limit with gpt-image-1)
+    # 3. Build detailed prompt (no practical length limit)
     prompt_text = build_image_prompt(scene)
     logger.info(f"Image prompt built ({len(prompt_text)} chars)")
 
-    # 4. Generate image via OpenAI gpt-image-1.5
+    # 4. Generate image via OpenAI
     try:
         client = openai.OpenAI()
         response = client.images.generate(
-            model="gpt-image-1.5",
+            model=IMAGE_MODEL,
             prompt=prompt_text,
             size="1536x1024",
             quality="high",
             n=1,
         )
         b64_data = response.data[0].b64_json
-        logger.info(f"gpt-image-1.5 image generated ({len(b64_data)} base64 chars)")
+        logger.info(f"{IMAGE_MODEL} image generated ({len(b64_data)} base64 chars)")
     except Exception as e:
         logger.error(f"OpenAI image generation failed: {e}")
         # Still save the prompt for debugging
@@ -355,7 +355,7 @@ def generate_portrait(entry_id: str) -> Optional[str]:
     return serving_path
 
 
-def generate_image_from_prompt(prompt: str, model: str = "gpt-image-1.5",
+def generate_image_from_prompt(prompt: str, model: str = IMAGE_MODEL,
                                quality: str = "medium", size: str = "1536x1024") -> Optional[str]:
     """
     Direct image generation from a raw prompt string — no Claude extraction stage.
@@ -408,14 +408,14 @@ def generate_portrait_from_data(aoa_data: dict, image_id: str) -> Optional[str]:
     try:
         client = openai.OpenAI()
         response = client.images.generate(
-            model="gpt-image-1.5",
+            model=IMAGE_MODEL,
             prompt=prompt_text,
             size="1536x1024",
             quality="high",
             n=1,
         )
         b64_data = response.data[0].b64_json
-        logger.info(f"gpt-image-1.5 image generated ({len(b64_data)} base64 chars)")
+        logger.info(f"{IMAGE_MODEL} image generated ({len(b64_data)} base64 chars)")
     except Exception as e:
         logger.error(f"OpenAI image generation failed: {e}")
         return None

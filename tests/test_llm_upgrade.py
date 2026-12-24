@@ -212,17 +212,16 @@ class ConfigDefaults(unittest.TestCase):
             self.skipTest(f"{name} is overridden in the environment")
         self.assertEqual(getattr(self.config, name), expected)
 
-    # The live game's models are deliberately unchanged by this work.
-    def test_narrative_model_is_unchanged(self):
-        self.default("NARRATIVE_MODEL", "claude-sonnet-4-6")
+    # Models chosen at the owner's request on 2026-12-23: best story quality
+    # without a large cost increase. Changing these changes what players get.
+    def test_narrative_model(self):
+        self.default("NARRATIVE_MODEL", "claude-sonnet-5-6")
 
-    def test_premium_model_is_unchanged(self):
-        self.default("PREMIUM_MODEL", "claude-opus-4-6")
+    def test_premium_model(self):
+        self.default("PREMIUM_MODEL", "claude-opus-5-6")
 
-    def test_scene_model_is_a_live_model(self):
-        # claude-sonnet-4-5 was retired on 2026-11-30 (404), so the portrait
-        # scene now uses the same model as narration.
-        self.default("SCENE_MODEL", "claude-sonnet-4-6")
+    def test_scene_model(self):
+        self.default("SCENE_MODEL", "claude-sonnet-5-6")
 
     def test_effort_defaults(self):
         self.default("NARRATIVE_EFFORT", "low")
@@ -419,3 +418,30 @@ class SourceChecks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImageModelTests(unittest.TestCase):
+    """OpenAI withdrew gpt-image-1 and gpt-image-1.5 (found 2026-12-23)."""
+
+    def test_image_model_default(self):
+        import importlib
+        import config
+
+        saved = os.environ.pop("IMAGE_MODEL", None)
+        try:
+            importlib.reload(config)
+            self.assertEqual(config.IMAGE_MODEL, "gpt-image-2")
+        finally:
+            if saved is not None:
+                os.environ["IMAGE_MODEL"] = saved
+            importlib.reload(config)
+
+    def test_no_withdrawn_image_models_in_code(self):
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        paths = [os.path.join(root, "game", name) for name in os.listdir(os.path.join(root, "game")) if name.endswith(".py")]
+        paths.append(os.path.join(root, "frontend", "src", "components", "lab", "image-lab.tsx"))
+        for path in paths:
+            with open(path, encoding="utf-8") as handle:
+                source = handle.read()
+            for dead in ('"gpt-image-1"', '"gpt-image-1.5"', "'gpt-image-1.5'", '"dall-e-3"'):
+                self.assertNotIn(dead, source, "%s still uses %s" % (os.path.basename(path), dead))

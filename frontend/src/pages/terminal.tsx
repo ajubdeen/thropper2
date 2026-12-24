@@ -344,6 +344,12 @@ export default function GamePage() {
         break;
         
       case "narrative":
+        // A full narrative (sent when a game is resumed, e.g. after a reconnect)
+        // replaces what is on screen. Appending it showed the story twice.
+        setNarrative(msg.data.text || "");
+        setIsLoading(false);
+        break;
+
       case "narrative_chunk":
         setNarrative(prev => prev + (msg.data.text || ""));
         setIsLoading(false);
@@ -1219,7 +1225,7 @@ export default function GamePage() {
             {/* Journey Progress Panel */}
             {journeyProgress && (
               <div className="flex-shrink-0 my-2">
-                <JourneyProgressPanel />
+                {JourneyProgressPanel()}
               </div>
             )}
 
@@ -1418,9 +1424,12 @@ export default function GamePage() {
       </div>
 
       {/* Fixed Overlays */}
-      <MilestoneToast />
-      <WisdomCard />
-      <ResumeProgressModal />
+      {/* Called as functions, not mounted as components: these are defined inside
+          this component, so mounting them would rebuild them on every screen update
+          and replay their pop-up animation. */}
+      {MilestoneToast()}
+      {WisdomCard()}
+      {ResumeProgressModal()}
     </div>
   );
 }

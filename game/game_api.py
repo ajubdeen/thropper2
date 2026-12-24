@@ -128,6 +128,57 @@ def emit(msg_type: str, data: Dict[str, Any] = None) -> Dict[str, Any]:
 # NARRATIVE ENGINE (JSON-based)
 # =============================================================================
 
+# Tags the narrator writes for the game engine. Players must never see them.
+HIDDEN_TAGS = ("anchors", "character_name", "key_npc", "wisdom")
+
+
+class HiddenTagFilter:
+    """Removes hidden <tag>...</tag> blocks from streamed text.
+
+    Works whatever order the tags come in and however the stream is chunked.
+    Text is held back only while it could still be the start of a hidden tag.
+    """
+
+    def __init__(self, tags=HIDDEN_TAGS):
+        self._open_tags = ["<%s>" % tag for tag in tags]
+        self._buffer = ""
+
+    def feed(self, text: str) -> str:
+        """Add streamed text; return the part that is safe to show now."""
+        self._buffer += text
+        visible = []
+        while self._buffer:
+            start = self._buffer.find("<")
+            if start == -1:
+                visible.append(self._buffer)
+                self._buffer = ""
+                break
+            visible.append(self._buffer[:start])
+            self._buffer = self._buffer[start:]
+            lowered = self._buffer.lower()
+            opened = next((tag for tag in self._open_tags if lowered.startswith(tag)), None)
+            if opened:
+                closing = "</" + opened[1:]
+                end = lowered.find(closing)
+                if end == -1:
+                    break  # wait for the closing tag
+                self._buffer = self._buffer[end + len(closing):]
+                continue
+            if any(tag.startswith(lowered) for tag in self._open_tags):
+                break  # could still turn into a hidden tag
+            visible.append("<")
+            self._buffer = self._buffer[1:]
+        return "".join(visible)
+
+    def flush(self) -> str:
+        """End of stream: return leftover text, dropping any unfinished hidden tag."""
+        rest, self._buffer = self._buffer, ""
+        lowered = rest.lower()
+        if any(lowered.startswith(tag) for tag in self._open_tags):
+            return ""
+        return rest
+
+
 def _limits_for(model: str):
     """(max_tokens, effort) for a model: premium settings for the premium model."""
     if model == PREMIUM_MODEL:
@@ -206,11 +257,7 @@ class NarrativeEngine:
     def _api_call_streaming(self, model: str = NARRATIVE_MODEL, temperature: float = None) -> Generator[Dict, None, str]:
         """Make streaming API call, yield chunks, return full response"""
         response = ""
-        buffer = ""
-        in_hidden_tag = False
-
-        # Tags that should be hidden from the player
-        hidden_tag_patterns = ['<anchors>', '<character_name>', '<key_npc>', '<wisdom>']
+        tag_filter = HiddenTagFilter()
 
         try:
             max_tokens, effort = _limits_for(model)
@@ -222,57 +269,21 @@ class NarrativeEngine:
             with llm.messages_api(self.client, request).stream(**request) as api_stream:
                 for text in api_stream.text_stream:
                     response += text
-                    buffer += text
-                    
-                    # Check for any hidden tag opening
-                    for tag_start in hidden_tag_patterns:
-                        if tag_start in buffer and not in_hidden_tag:
-                            before_tag = buffer.split(tag_start)[0]
-                            if before_tag:
-                                yield emit(MessageType.NARRATIVE_CHUNK, {"text": before_tag})
-                            buffer = tag_start + buffer.split(tag_start, 1)[1]
-                            in_hidden_tag = True
-                            break
-                    
-                    # Check for tag closing
-                    if in_hidden_tag:
-                        # Check for any closing tag
-                        closing_tags = ['</anchors>', '</character_name>', '</key_npc>', '</wisdom>']
-                        for close_tag in closing_tags:
-                            if close_tag in buffer:
-                                after_tag = buffer.split(close_tag, 1)[1] if close_tag in buffer else ''
-                                buffer = after_tag
-                                in_hidden_tag = False
-                                break
-                    
-                    # Emit non-tag content
-                    if not in_hidden_tag and '<' not in buffer:
-                        if buffer:
-                            yield emit(MessageType.NARRATIVE_CHUNK, {"text": buffer})
-                        buffer = ""
-                    elif not in_hidden_tag and '<' in buffer and '>' in buffer:
-                        # Check if this is a hidden tag
-                        is_hidden = any(tag in buffer for tag in hidden_tag_patterns)
-                        if not is_hidden:
-                            yield emit(MessageType.NARRATIVE_CHUNK, {"text": buffer})
-                            buffer = ""
+                    visible = tag_filter.feed(text)
+                    if visible:
+                        yield emit(MessageType.NARRATIVE_CHUNK, {"text": visible})
 
                 final = api_stream.get_final_message()
                 if final.stop_reason == "refusal":
                     raise llm.NarrationRefused("the model declined this request")
                 if final.stop_reason == "max_tokens":
                     logger.warning("Narration was cut off by max_tokens (model=%s)", model)
-            
-            # Emit remaining buffer after cleaning all hidden tags
-            if buffer and not in_hidden_tag:
-                clean_buffer = buffer
-                clean_buffer = re.sub(r'<anchors>.*?</anchors>', '', clean_buffer, flags=re.DOTALL)
-                clean_buffer = re.sub(r'<character_name>.*?</character_name>', '', clean_buffer, flags=re.DOTALL | re.IGNORECASE)
-                clean_buffer = re.sub(r'<key_npc>.*?</key_npc>', '', clean_buffer, flags=re.DOTALL | re.IGNORECASE)
-                clean_buffer = re.sub(r'<wisdom>.*?</wisdom>', '', clean_buffer, flags=re.DOTALL | re.IGNORECASE)
-                if clean_buffer.strip():
-                    yield emit(MessageType.NARRATIVE_CHUNK, {"text": clean_buffer})
-                    
+
+            # Emit whatever is still held back (never an unfinished hidden tag)
+            remaining = tag_filter.flush()
+            if remaining.strip():
+                yield emit(MessageType.NARRATIVE_CHUNK, {"text": remaining})
+
         except Exception as e:
             info = llm.describe_error(e)
             logger.error("Narration failed kind=%s model=%s detail=%s", info["kind"], model, e)
@@ -689,8 +700,8 @@ class GameAPI:
         
         # Emit the last narrative if available
         if self.state.last_narrative:
-            # Strip anchor tags before sending
-            clean_narrative = strip_anchor_tags(self.state.last_narrative)
+            # Strip every hidden tag (anchors, character_name, key_npc, wisdom) before sending
+            clean_narrative = strip_event_tags(strip_anchor_tags(self.state.last_narrative)).strip()
             yield emit(MessageType.NARRATIVE, {
                 "text": clean_narrative,
                 "is_resume": True

@@ -54,9 +54,9 @@ Central figure: strong, composed, serene confidence with warmth in the eyes. Max
 The overall feeling is a family portrait of quiet triumph — people who have nothing left to prove.`;
 
 const MODELS = [
-  { value: "gpt-image-1.5", label: "gpt-image-1.5" },
-  { value: "gpt-image-1", label: "gpt-image-1" },
-  { value: "dall-e-3", label: "dall-e-3" },
+  { value: "gpt-image-2", label: "gpt-image-2" },
+  { value: "gpt-image-2.6-flare", label: "gpt-image-2.6-flare" },
+  { value: "gpt-image-2.6-sunburst", label: "gpt-image-2.6-sunburst" },
 ];
 
 const QUALITIES = [
@@ -73,7 +73,7 @@ const SIZES = [
 
 export function ImageLab() {
   const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
-  const [model, setModel] = useState("gpt-image-1.5");
+  const [model, setModel] = useState("gpt-image-2");
   const [quality, setQuality] = useState("high");
   const [size, setSize] = useState("1536x1024");
   const [selectedNarrative, setSelectedNarrative] = useState("__none__");

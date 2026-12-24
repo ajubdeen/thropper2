@@ -12,14 +12,20 @@ import os
 # =============================================================================
 
 # Turn-by-turn gameplay narration (speed matters).
-NARRATIVE_MODEL = os.environ.get("NARRATIVE_MODEL", "claude-sonnet-4-6")
+# Measured 2026-12-23 on real turns, with prompt caching: about $0.018 per turn
+# at low effort (Sonnet 4.6 was $0.015 cached, $0.023 before caching).
+NARRATIVE_MODEL = os.environ.get("NARRATIVE_MODEL", "claude-sonnet-5-6")
 
 # High-stakes, one-time generations: ending narratives, historian narratives.
-PREMIUM_MODEL = os.environ.get("PREMIUM_MODEL", "claude-opus-4-6")
+# Note: claude-opus-5-6 requires 30-day data retention on the Anthropic account.
+PREMIUM_MODEL = os.environ.get("PREMIUM_MODEL", "claude-opus-5-6")
 
 # Turns the finished game into a JSON scene for the portrait (one call per game).
-# (claude-sonnet-4-5 was retired on 2026-11-30 and now returns 404.)
-SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-4-6")
+SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-5-6")
+
+# OpenAI model that paints the end-of-game portrait (one image per finished game).
+# gpt-image-1 and gpt-image-1.5 were withdrawn by OpenAI ("model does not exist").
+IMAGE_MODEL = os.environ.get("IMAGE_MODEL", "gpt-image-2")
 
 # Effort controls how much the newer models (5.x) think before answering.
 # It is not sent to the older 4.x models. Valid: low, medium, high, xhigh, max.

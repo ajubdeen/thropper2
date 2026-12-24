@@ -6,6 +6,11 @@
 >    a RecursionError on every request under the server's gevent setup.
 > 2. `SCENE_MODEL` defaults to `claude-sonnet-4-6`, because
 >    `claude-sonnet-4-5-20250929` was retired and returns 404.
+> 3. Later the same day the owner asked for the live models to be switched:
+>    narration and portrait scene now default to `claude-sonnet-5-6`, endings
+>    to `claude-opus-5-6`. Section 1's "do not change the models" no longer applies.
+> 4. Portrait images: OpenAI withdrew `gpt-image-1` / `gpt-image-1.5`; the image
+>    model is now `IMAGE_MODEL` in `game/config.py` (default `gpt-image-2`).
 
 Written 2026-12-23 for the engineer (human or AI) who will make the change.
 Read the whole file before editing anything. Everything you need is here; you
