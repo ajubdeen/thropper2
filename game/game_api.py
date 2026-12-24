@@ -680,19 +680,30 @@ class GameAPI:
         except NarrationFailed as failure:
             self._restore(snapshot)
             error = {"message": failure.info["message"], "kind": failure.info["kind"]}
-            if retry_action:
-                error["retry_action"] = retry_action
-            yield emit(MessageType.ERROR, error)
-            if retry_action:
-                return
-            # Put the previous scene and its choices back on screen.
-            if self.state.last_narrative:
-                yield emit(MessageType.NARRATIVE, {
-                    "text": strip_event_tags(strip_anchor_tags(self.state.last_narrative)).strip(),
-                    "is_resume": True,
-                })
-            yield from self._re_emit_choices()
-            yield self._get_device_status()
+            yield from self._after_failed_action(error, retry_action)
+        except Exception:
+            # A bug must not leave the player on a half-written turn either.
+            logger.exception("Game action failed; undoing it")
+            self._restore(snapshot)
+            error = {"message": llm.PLAYER_MESSAGES.get("unknown", "Something went wrong. Please try again."), "kind": "unknown"}
+            yield from self._after_failed_action(error, retry_action)
+
+    def _after_failed_action(self, error: Dict, retry_action: str = None) -> Generator[Dict, None, None]:
+        """Tell the player, and replace any half-streamed text with the last good scene."""
+        if retry_action:
+            error["retry_action"] = retry_action
+        yield emit(MessageType.ERROR, error)
+        if retry_action:
+            # Nothing to go back to (e.g. arriving in an era): clear partial text.
+            yield emit(MessageType.NARRATIVE, {"text": "", "is_resume": True})
+            return
+        # Put the previous scene and its choices back on screen.
+        yield emit(MessageType.NARRATIVE, {
+            "text": strip_event_tags(strip_anchor_tags(self.state.last_narrative or "")).strip(),
+            "is_resume": True,
+        })
+        yield from self._re_emit_choices()
+        yield self._get_device_status()
     
     # =========================================================================
     # SAVE/LOAD/RESUME

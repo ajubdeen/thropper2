@@ -170,6 +170,7 @@ export default function GamePage() {
   const { user, isLoading: authLoading, isAuthenticated, logout } = useAuth();
   const socketRef = useRef<Socket | null>(null);
   const narrativeEndRef = useRef<HTMLDivElement>(null);
+  const narrativeTopRef = useRef<HTMLDivElement>(null);
   const [connected, setConnected] = useState(false);
   const [initialized, setInitialized] = useState(false);
   const [phase, setPhase] = useState<GamePhase>("connecting");
@@ -193,6 +194,8 @@ export default function GamePage() {
   const [regionOptions, setRegionOptions] = useState<any[]>([]);
   const [finalScore, setFinalScore] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // True while story text is arriving piece by piece.
+  const [isStreaming, setIsStreaming] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("The story unfolds...");
   const [waitingAction, setWaitingAction] = useState<string | null>(null);
   const [gameError, setGameError] = useState<{ message: string; retryAction?: string } | null>(null);
@@ -217,9 +220,17 @@ export default function GamePage() {
     narrativeEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
+  // The story now appears while it is being written. Start each new scene at
+  // the top and leave the scroll position alone after that, so the text does
+  // not jump away from the line the player is reading.
+  const hadNarrativeRef = useRef(false);
   useEffect(() => {
-    scrollToBottom();
-  }, [narrative, choices, scrollToBottom]);
+    const hasText = narrative.length > 0;
+    if (hasText && !hadNarrativeRef.current) {
+      narrativeTopRef.current?.scrollIntoView({ block: "start" });
+    }
+    hadNarrativeRef.current = hasText;
+  }, [narrative]);
 
   // Fetch AoA gallery entries when on menu
   useEffect(() => {
@@ -329,6 +340,7 @@ export default function GamePage() {
         
       case "waiting_input":
         setWaitingAction(msg.data.action);
+        setIsStreaming(false);
         setIsLoading(false);
         break;
         
@@ -360,11 +372,13 @@ export default function GamePage() {
         // A full narrative (sent when a game is resumed, e.g. after a reconnect)
         // replaces what is on screen. Appending it showed the story twice.
         setNarrative(msg.data.text || "");
+        setIsStreaming(!!msg.data.streaming);
         setIsLoading(false);
         break;
 
       case "narrative_chunk":
         setGameError(null);
+        setIsStreaming(true);
         setNarrative(prev => prev + (msg.data.text || ""));
         setIsLoading(false);
         break;
@@ -374,6 +388,7 @@ export default function GamePage() {
         setCanQuit(msg.data.can_quit !== false);
         setWindowOpen(msg.data.window_open || false);
         setCanStayForever(msg.data.can_stay_forever || false);
+        setIsStreaming(false);
         setIsLoading(false);
         break;
         
@@ -410,6 +425,7 @@ export default function GamePage() {
       case "final_score":
         setFinalScore(msg.data);
         setPhase("ended");
+        setIsStreaming(false);
         setIsLoading(false);
         break;
         
@@ -422,6 +438,7 @@ export default function GamePage() {
       case "error":
         console.error("Game error:", msg.data.message);
         setGameError({ message: msg.data.message || "Something went wrong.", retryAction: msg.data.retry_action });
+        setIsStreaming(false);
         setIsLoading(false);
         break;
 
@@ -1291,13 +1308,18 @@ export default function GamePage() {
                   </div>
                 )}
                 
+                <div ref={narrativeTopRef} />
                 <div
                   className="text-gray-300 leading-relaxed whitespace-pre-wrap [&_strong]:text-amber-200 [&_strong]:font-semibold"
                   dangerouslySetInnerHTML={{
                     __html: narrative
                       .replace(/\n\s*\*{0,2}\[[A-Ca-c]\]\*{0,2}[^\n]*/g, '')
+                      // While streaming, hide a choice line or hidden tag that has only begun to arrive.
+                      .replace(/\n\s*\*{0,2}(\[[A-Ca-c]?)?$/, '')
+                      .replace(/\s+$/, '')
                       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                      .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
                   }}
                 />
                 
@@ -1307,7 +1329,14 @@ export default function GamePage() {
                     <span>{loadingMessage}</span>
                   </div>
                 )}
-                
+
+                {isStreaming && !isLoading && (
+                  <div className="flex items-center gap-2 text-amber-400/60 mt-3 text-sm" data-testid="status-streaming">
+                    <span className="inline-block w-2 h-4 bg-amber-400/70 animate-pulse" />
+                    <span>The story continues…</span>
+                  </div>
+                )}
+
                 <div ref={narrativeEndRef} />
               </div>
             </ScrollArea>

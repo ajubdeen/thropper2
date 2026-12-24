@@ -139,13 +139,32 @@ def send(session_data, messages):
 
 
 def run_action(session_data, action):
-    """Run a slow game action. Its result follows the player across a reconnect."""
+    """Run a slow game action, sending each message as soon as it is produced.
+
+    `action` returns a generator of game messages. The story text arrives in
+    small chunks, so the player reads it while it is being written instead of
+    watching a spinner. Messages follow the player across a reconnect, and the
+    text sent so far is kept so a reconnecting page can catch up.
+    """
+    if session_data.get('busy'):
+        return  # one action at a time (e.g. a double click)
     session_data['busy'] = True
+    session_data['streamed'] = ''
     try:
-        messages = action()
+        for msg in action():
+            if msg.get('type') == 'narrative_chunk':
+                session_data['streamed'] += msg['data'].get('text', '')
+            elif msg.get('type') == 'narrative':
+                session_data['streamed'] = msg['data'].get('text', '')
+            socketio.emit('message', msg, to=session_data['sid'])
+            socketio.sleep(0)  # let the message go out before more is generated
+    except Exception:
+        logger.exception("Game action failed")
+        socketio.emit('message', {'type': 'error', 'data': {
+            'message': 'Something went wrong on our side. Please try again.', 'kind': 'unknown'
+        }}, to=session_data['sid'])
     finally:
         session_data['busy'] = False
-    send(session_data, messages)
 
 
 def get_session(sid):
@@ -204,8 +223,12 @@ def handle_sync():
     if not session_data:
         return
     if session_data['busy']:
-        # A turn is still being written; its result will arrive on this socket.
-        emit('message', {'type': 'loading', 'data': {'message': 'The story unfolds...'}})
+        # A turn is still being written; the rest will arrive on this socket.
+        # Send what was written while the player was disconnected.
+        if session_data.get('streamed'):
+            emit('message', {'type': 'narrative', 'data': {'text': session_data['streamed'], 'streaming': True}})
+        else:
+            emit('message', {'type': 'loading', 'data': {'message': 'The story unfolds...'}})
         return
     send(session_data, session_data['session'].sync())
 
@@ -281,7 +304,7 @@ def handle_enter_first_era():
         return
     
     session = session_data['session']
-    run_action(session_data, session.enter_first_era)
+    run_action(session_data, session.api.enter_first_era)
 
 
 @socketio.on('choose')
@@ -294,7 +317,7 @@ def handle_choose(data):
     
     session = session_data['session']
     choice = data.get('choice', 'A')
-    run_action(session_data, lambda: session.choose(choice))
+    run_action(session_data, lambda: session.api.make_choice(choice))
 
 
 @socketio.on('continue_to_next_era')
@@ -306,7 +329,7 @@ def handle_continue_to_next_era():
         return
     
     session = session_data['session']
-    run_action(session_data, session.continue_to_next_era)
+    run_action(session_data, session.api.continue_to_next_era)
 
 
 @socketio.on('continue_to_score')
@@ -318,7 +341,7 @@ def handle_continue_to_score():
         return
     
     session = session_data['session']
-    run_action(session_data, session.continue_to_score)
+    run_action(session_data, session.api.continue_to_score)
 
 
 @socketio.on('get_state')
