@@ -23,6 +23,9 @@ PREMIUM_MODEL = os.environ.get("PREMIUM_MODEL", "claude-opus-5-6")
 # Turns the finished game into a JSON scene for the portrait (one call per game).
 SCENE_MODEL = os.environ.get("SCENE_MODEL", "claude-sonnet-5-6")
 
+# Small, fast model that labels which window choice means "leave" or "stay forever".
+CLASSIFIER_MODEL = os.environ.get("CLASSIFIER_MODEL", "claude-haiku-5-5")
+
 # OpenAI model that paints the end-of-game portrait (one image per finished game).
 # gpt-image-1 and gpt-image-1.5 were withdrawn by OpenAI ("model does not exist").
 IMAGE_MODEL = os.environ.get("IMAGE_MODEL", "gpt-image-2")

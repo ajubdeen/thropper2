@@ -37,6 +37,7 @@ except ImportError:
 from config import (
     EUROPEAN_ERA_IDS, get_debug_era_id, NARRATIVE_MODEL, PREMIUM_MODEL,
     NARRATIVE_EFFORT, PREMIUM_EFFORT, NARRATIVE_MAX_TOKENS, PREMIUM_MAX_TOKENS,
+    CLASSIFIER_MODEL,
 )
 import llm
 from game_state import GameState, GameMode, GamePhase, RegionPreference
@@ -57,7 +58,7 @@ from scoring import calculate_score, Leaderboard, AoAEntry, AnnalsOfAnachron
 from db_storage import DatabaseSaveManager, DatabaseLeaderboardStorage, DatabaseGameHistory
 from choice_intent import (
     ChoiceIntent, detect_choice_intent, filter_choices, 
-    get_choice_intent_for_submission
+    get_choice_intent_for_submission, label_choices, fallback_choices
 )
 
 
@@ -795,6 +796,10 @@ class GameAPI:
                 "is_resume": True
             })
         
+        # A save whose last reply had no choices would leave the player stuck.
+        if not self.state.last_choices and self.current_era:
+            self.state.last_choices = fallback_choices(self.state.time_machine.window_active)
+
         # Re-filter choices for safety (in case save is from old version)
         if self.state.last_choices:
             window_active = self.state.time_machine.window_active
@@ -1086,7 +1091,18 @@ class GameAPI:
         
         # Parse choices from AI response
         raw_choices = self._parse_choices(response)
-        
+        if not raw_choices:
+            # Never leave the player without a way forward.
+            logger.warning("Turn reply had no choices; using fallback choices")
+            raw_choices = fallback_choices(window_active_after_turn)
+
+        # Label which choice leaves / stays forever. This must not depend on
+        # the storyteller's wording ("Touch the device and go" once ran as an
+        # ordinary turn and left the player stuck).
+        label_choices(raw_choices, window_active_after_turn,
+                      classify=self._classify_window_choices,
+                      expect_stay=self.state.can_stay_meaningfully)
+
         # Filter choices - remove stay_forever if not eligible
         # This is the safety layer in case AI generated invalid options
         filtered_choices = filter_choices(
@@ -1297,6 +1313,9 @@ class GameAPI:
         
         # Parse choices and filter (window is always closed on arrival)
         raw_choices = self._parse_choices(response)
+        if not raw_choices:
+            logger.warning("Arrival reply had no choices; using fallback choices")
+            raw_choices = fallback_choices(False)
         filtered_choices = filter_choices(
             raw_choices,
             window_open=False,
@@ -1834,6 +1853,31 @@ class GameAPI:
         # Return feedback data for caller to optionally emit
         return result
     
+    def _classify_window_choices(self, choices: List[Dict]) -> Dict[str, str]:
+        """Ask a small model which choice leaves the era or stays forever."""
+        client = getattr(self.narrator, "client", None)
+        if not client:
+            return {}
+        listing = "\n".join("%s: %s" % (c["id"], c["text"]) for c in choices)
+        prompt = (
+            "In a time-travel game the player carries a device that can take them away "
+            "from the current era. Label each choice below with exactly one word:\n"
+            "leave - the player uses the device now and departs this era\n"
+            "stay - the player commits to remain here permanently, for the rest of their life\n"
+            "continue - anything else, including waiting, delaying the decision, or any other action\n\n"
+            + listing +
+            "\n\nAnswer with one line per choice in the form `A: word`, and nothing else."
+        )
+        text = llm.create_text(client, CLASSIFIER_MODEL, [{"role": "user", "content": prompt}],
+                               max_tokens=2000, effort="low")
+        names = {"leave": ChoiceIntent.LEAVE_ERA.value, "stay": ChoiceIntent.STAY_FOREVER.value,
+                 "continue": ChoiceIntent.CONTINUE_STORY.value}
+        labels = {}
+        for match in re.finditer(r'^\s*\[?([A-C])\]?\s*[:\-]\s*(leave|stay|continue)\b', text, re.IGNORECASE | re.MULTILINE):
+            labels[match.group(1).upper()] = names[match.group(2).lower()]
+        logger.info("Window choices labelled by classifier: %s", labels)
+        return labels
+
     def _parse_choices(self, response: str) -> List[Dict]:
         """Extract choices from response"""
         # Strip both anchor tags and event tags
