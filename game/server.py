@@ -79,6 +79,13 @@ try:
 except Exception as e:
     logger.error(f"Orphan portrait linking skipped: {e}")
 
+# One-time jobs (each skips work already done).
+try:
+    from one_time_jobs import start_background_jobs
+    start_background_jobs()
+except Exception as e:
+    logger.error(f"One-time jobs skipped: {e}")
+
 socketio = SocketIO(
     app,
     cors_allowed_origins="*",
